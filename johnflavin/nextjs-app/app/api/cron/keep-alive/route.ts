@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 
-// Pings Supabase daily so the free-tier project registers API activity and
-// isn't auto-paused after 7 days of inactivity.
+// Pings Supabase daily so the free-tier project registers activity and isn't
+// auto-paused after 7 days of inactivity.
 //
-// The site only uses Supabase Auth (no tables), so the ping goes to the Auth
-// service. The REST root (/rest/v1/) is no longer readable with the anon key
-// and answers 401, which is why the old ping reported ok:false.
+// Auth-only pings (/auth/v1/settings, /auth/v1/health) don't count: Supabase's
+// pause detector tracks database activity, and this site has no tables to
+// query otherwise. The REST call below reads the `_keepalive` heartbeat table
+// (a single-row table created for this purpose) so there's a real
+// PostgREST/database request alongside the Auth check.
 export const dynamic = "force-dynamic";
 
 export async function GET() {
@@ -22,14 +24,23 @@ export async function GET() {
   const headers = { apikey: key, Authorization: `Bearer ${key}` };
 
   try {
-    const [settings, health] = await Promise.all([
+    const [settings, health, keepalive] = await Promise.all([
       fetch(`${url}/auth/v1/settings`, { headers, cache: "no-store" }),
       fetch(`${url}/auth/v1/health`, { headers, cache: "no-store" }),
+      fetch(`${url}/rest/v1/_keepalive?select=id&limit=1`, {
+        headers,
+        cache: "no-store",
+      }),
     ]);
 
-    const ok = settings.ok && health.ok;
+    const ok = settings.ok && health.ok && keepalive.ok;
     return NextResponse.json(
-      { ok, settings: settings.status, health: health.status },
+      {
+        ok,
+        settings: settings.status,
+        health: health.status,
+        keepalive: keepalive.status,
+      },
       { status: ok ? 200 : 502 }
     );
   } catch (err) {
